@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from bistman.analysis.ttm import TTMPoint, compute_ttm  # noqa: E402

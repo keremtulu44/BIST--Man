@@ -34,6 +34,24 @@ from .sources.base import DisclosureDetail, DisclosureStub
 from .sources.kap_companies import CompanyEntry
 from .triage import Route
 
+_TRT_TZ = timezone(timedelta(hours=3), name="TRT")
+
+
+def seans_durumu(dt: datetime) -> str:
+    """Yayın veya alarm anının BIST seans takvimindeki yerini belirler (TRT)."""
+    trt_dt = dt.astimezone(_TRT_TZ)
+    if trt_dt.weekday() in (5, 6):
+        return "hafta_sonu"
+    from datetime import time
+    t = trt_dt.time()
+    if time(10, 0) <= t <= time(18, 5):
+        return "seans_ici"
+    elif t < time(10, 0):
+        return "seans_oncesi"
+    else:
+        return "seans_sonrasi"
+
+
 DEFAULT_MAX_AGE = timedelta(days=7)  # takvim süresi; ölçülmüş bir önem eşiği değil
 SQLITE_BUSY_TIMEOUT_MS = 5000
 
@@ -770,6 +788,154 @@ class AlarmArchive:
                     ).rowcount
         return deleted
 
+    def stats(self, *, origin: Origin = "kap_arsiv") -> dict[str, object]:
+        """Arşivin durumunu ve sağlık metriklerini raporlar (salt okunur)."""
+        _check_origin(origin)
+        with self._lock:
+            scanned: str | None = None
+            if _has_table(self._db, "alarm_scans"):
+                row = self._db.execute(
+                    "SELECT max(covered) FROM alarm_scans WHERE origin=?", (origin,)
+                ).fetchone()
+                if row and row[0]:
+                    scanned = str(row[0])
+
+            total_seen = 0
+            seen_by_status: dict[str, int] = {}
+            if _has_table(self._db, "alarm_seen"):
+                r_seen = self._db.execute(
+                    "SELECT count(*) FROM alarm_seen WHERE origin=?", (origin,)
+                ).fetchone()
+                total_seen = int(r_seen[0]) if r_seen else 0
+                for st, cnt in self._db.execute(
+                    "SELECT status, count(*) FROM alarm_seen WHERE origin=? GROUP BY status", (origin,)
+                ):
+                    seen_by_status[str(st)] = int(cnt)
+
+            total_versions = 0
+            ready_versions = 0
+            held_versions = 0
+            if _has_table(self._db, "alarm_versions"):
+                r_ver = self._db.execute(
+                    "SELECT count(*) FROM alarm_versions WHERE origin=?", (origin,)
+                ).fetchone()
+                total_versions = int(r_ver[0]) if r_ver else 0
+                r_rdy = self._db.execute(
+                    "SELECT count(*) FROM alarm_versions WHERE origin=? AND answer IS NOT NULL", (origin,)
+                ).fetchone()
+                ready_versions = int(r_rdy[0]) if r_rdy else 0
+                r_hld = self._db.execute(
+                    "SELECT count(*) FROM alarm_versions WHERE origin=? AND held IS NOT NULL", (origin,)
+                ).fetchone()
+                held_versions = int(r_hld[0]) if r_hld else 0
+
+            companies_count = 0
+            companies_updated: str | None = None
+            if _has_table(self._db, "alarm_companies"):
+                r_cmp = self._db.execute("SELECT count(*), max(updated) FROM alarm_companies").fetchone()
+                if r_cmp and r_cmp[0] is not None:
+                    companies_count = int(r_cmp[0])
+                    companies_updated = str(r_cmp[1]) if r_cmp[1] else None
+
+            return {
+                "origin": origin,
+                "son_tarama": scanned,
+                "toplam_gorulen": total_seen,
+                "gorulen_durumlari": seen_by_status,
+                "toplam_surum": total_versions,
+                "hazir_baglam": ready_versions,
+                "bekletilen_surum": held_versions,
+                "kayitli_sirket": companies_count,
+                "sirket_listesi_guncelleme": companies_updated,
+            }
+
+    def sirket_profili(
+        self, hisse: str, alarm_zamani: datetime, *, days: int = 30,
+        origin: Origin = "kap_arsiv",
+    ) -> dict[str, object]:
+        """Hissenin son `days` gün içindeki KAP bildirim sıklığı ve alışkanlık profili."""
+        _check_origin(origin)
+        if days <= 0:
+            raise ValueError("gün sayısı pozitif olmalı")
+        ticker, at = _ticker(hisse), _utc(alarm_zamani)
+        at_stamp = _stamp(at)
+        since_stamp = _stamp(at - timedelta(days=days))
+        with self._lock:
+            if not _has_table(self._db, "alarm_versions"):
+                return {"hisse": ticker, "son_30_gun_bildirim_sayisi": 0, "aliskanlik": "seyrek"}
+            row = self._db.execute(
+                """
+                SELECT count(DISTINCT disclosure_id)
+                FROM alarm_versions
+                WHERE origin=? AND ticker=? AND published BETWEEN ? AND ?
+                  AND known <= ? AND answer IS NOT NULL
+                """,
+                (origin, ticker, since_stamp, at_stamp, at_stamp),
+            ).fetchone()
+            count = int(row[0]) if row and row[0] is not None else 0
+            if count <= 1:
+                aliskanlik = "seyrek"
+            elif count <= 4:
+                aliskanlik = "normal"
+            else:
+                aliskanlik = "sik"
+            return {
+                "hisse": ticker,
+                f"son_{days}_gun_bildirim_sayisi": count,
+                "aliskanlik": aliskanlik,
+            }
+
+    def sessizlik_bilgisi(
+        self, hisse: str, alarm_zamani: datetime, *, origin: Origin = "kap_arsiv",
+    ) -> dict[str, object] | None:
+        """Hissenin alarm anından önceki son doğrulanmış bildiriminden bu yana geçen süreyi hesaplar."""
+        _check_origin(origin)
+        ticker, at = _ticker(hisse), _utc(alarm_zamani)
+        at_stamp = _stamp(at)
+        with self._lock:
+            if not _has_table(self._db, "alarm_versions"):
+                return None
+            row = self._db.execute(
+                """
+                SELECT max(published)
+                FROM alarm_versions
+                WHERE origin=? AND ticker=? AND published <= ? AND known <= ? AND answer IS NOT NULL
+                """,
+                (origin, ticker, at_stamp, at_stamp),
+            ).fetchone()
+            if row and row[0]:
+                last_dt = datetime.fromisoformat(row[0])
+                diff_sec = max(0.0, (at - last_dt).total_seconds())
+                return {
+                    "sessizlik_gun": round(diff_sec / 86400, 1),
+                    "son_bildirim_tarihi": row[0],
+                }
+            return None
+
+    def revizyon_bilgisi(
+        self, disclosure_id: int, *, origin: Origin = "kap_arsiv",
+    ) -> dict[str, object] | None:
+        """Bildirimin bir önceki düzeltilen hedefi varsa özetler."""
+        _check_origin(origin)
+        with self._lock:
+            if not _has_table(self._db, "alarm_replacements"):
+                return None
+            row = self._db.execute(
+                "SELECT target FROM alarm_replacements WHERE origin=? AND replacement=?",
+                (origin, disclosure_id),
+            ).fetchone()
+            if row and row[0]:
+                t_id = int(row[0])
+                return {
+                    "tur": "duzeltme",
+                    "duzeltilen_bildirim_id": t_id,
+                    "duzeltilen_kaynak": (
+                        f"https://www.kap.org.tr/tr/Bildirim/{t_id}"
+                        if origin == "kap_arsiv" else f"senaryo:{t_id}"
+                    ),
+                }
+            return None
+
     def alarm_baglami(
         self, hisse: str, alarm_zamani: datetime, *, max_age: timedelta = DEFAULT_MAX_AGE,
         origin: Origin = "kap_arsiv",
@@ -793,7 +959,19 @@ class AlarmArchive:
                     dict(origin=origin, ticker=ticker, at=at_stamp, since=since_stamp,
                          chosen_pub=row[1], chosen_id=row[2]),
                 ).fetchone()
-                out_var: dict[str, object] = {**head, "durum": "var", "baglam": json.loads(row[0])}
+                baglam_obj = json.loads(row[0])
+                pub_dt = datetime.fromisoformat(row[1])
+                baglam_obj["seans_durumu"] = seans_durumu(pub_dt)
+                chosen_disc_id = int(row[2])
+                rev = self.revizyon_bilgisi(chosen_disc_id, origin=origin)
+                if rev is not None:
+                    baglam_obj["revizyon"] = rev
+                out_var: dict[str, object] = {
+                    **head,
+                    "durum": "var",
+                    "baglam": baglam_obj,
+                    "sirket_profili": self.sirket_profili(ticker, at, origin=origin),
+                }
                 if newer is not None:
                     p_id, p_pub = int(newer[0]), str(newer[1])
                     ref = (f"https://www.kap.org.tr/tr/Bildirim/{p_id}"
@@ -805,6 +983,7 @@ class AlarmArchive:
                     }
                 return out_var
             reason, scan_iso = self._empty_reason(origin, ticker, at_stamp, since_stamp)
+            sessizlik = self.sessizlik_bilgisi(ticker, at, origin=origin)
         out: dict[str, object] = {
             **head,
             "durum": "yok",
@@ -812,6 +991,8 @@ class AlarmArchive:
             "neden": reason,
             "mesaj": "İlgili güncel gelişme bulunamadı.",
         }
+        if sessizlik is not None:
+            out["sessizlik"] = sessizlik
         if scan_iso is not None:
             out["son_tarama"] = scan_iso
         return out
@@ -872,6 +1053,8 @@ def kap_baglami_ekle(
     """
     yorum_istegi.pop("kap_baglami", None)
     yorum_istegi.pop("kap_bekleyen_bildirim", None)
+    yorum_istegi.pop("kap_sirket_profili", None)
+    yorum_istegi.pop("kap_sessizlik", None)
     try:
         with open_archive(arsiv_yolu) as arsiv:
             sonuc = arsiv.alarm_baglami(hisse, tetik_zamani, max_age=max_age, origin=origin)
@@ -882,6 +1065,11 @@ def kap_baglami_ekle(
         return None
     if sonuc["durum"] == "var":
         yorum_istegi["kap_baglami"] = sonuc["baglam"]
+        if "sirket_profili" in sonuc:
+            yorum_istegi["kap_sirket_profili"] = sonuc["sirket_profili"]
         if "bekleyen_bildirim" in sonuc:
             yorum_istegi["kap_bekleyen_bildirim"] = sonuc["bekleyen_bildirim"]
+    elif sonuc["durum"] == "yok":
+        if "sessizlik" in sonuc:
+            yorum_istegi["kap_sessizlik"] = sonuc["sessizlik"]
     return sonuc

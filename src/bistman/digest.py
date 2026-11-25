@@ -21,7 +21,7 @@ Kurallar (hepsi testli):
 5. **Boş özet gönderilmez** (`None`) — "sessizlik = sinyal yok" değil, sadece
    gönderilecek bir şey yok; sayaçlar raporda.
 
-Telegram'a **düz metin** gider: MarkdownV2 kaçırma tuzağı (A.Ş., %3,0) yok.
+Bildirim metni **düz metin** olarak biçimlendirilir; özel kaçırma kuralları gerektirmez.
 """
 
 from __future__ import annotations

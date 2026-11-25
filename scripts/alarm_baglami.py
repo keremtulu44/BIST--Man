@@ -88,6 +88,9 @@ def main() -> None:
                       help="unvanı eşleşmeyen adaylar için en çok detay kontrol sayısı")
     scan.add_argument("--isindir", action="store_true",
                       help="--evren hisseleri için son 7 günlük üye geçmişini de tara")
+    status_cmd = commands.add_parser("durum", help="arşivin genel durum ve istatistiklerini raporla")
+    status_cmd.add_argument("arsiv", type=Path)
+    status_cmd.add_argument("--kaynak", default="kap_arsiv", choices=["kap_arsiv", "sentetik"])
     query = commands.add_parser("sorgula", help="mevcut arşivden tek alarm için JSON oku")
     query.add_argument("arsiv", type=Path)
     query.add_argument("hisse")
@@ -106,6 +109,9 @@ def main() -> None:
                 )
             except (KapError, CompanyMapError) as exc:
                 parser.exit(2, f"Hata: {exc}\n")
+        elif args.command == "durum":
+            with open_archive(args.arsiv) as archive:
+                result = archive.stats(origin=args.kaynak)
         else:
             with open_archive(args.arsiv) as archive:
                 result = archive.alarm_baglami(args.hisse, args.alarm_zamani)

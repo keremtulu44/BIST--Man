@@ -43,3 +43,14 @@ def test_missing_database_is_an_error_not_an_empty_answer(tmp_path):
     result = run("sorgula", db, "MTRKS", "2026-11-17T15:00:00+03:00")
     assert result.returncode != 0 and "Hata:" in result.stderr and result.stdout == ""
     assert not db.exists()
+
+def test_durum_reports_archive_stats(tmp_path):
+    db = tmp_path / "kap_durum.sqlite"
+    assert run("hazirla-demo", db).returncode == 0
+    proc = run("durum", db)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["origin"] == "kap_arsiv"
+    assert data["hazir_baglam"] == 1
+    assert data["bekletilen_surum"] == 1
+    assert data["toplam_surum"] == 2

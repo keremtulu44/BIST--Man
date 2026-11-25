@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def test_dry_run_preserves_real_outputs(tmp_path, monkeypatch, capsys) -> None:
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts" / "arastirma_ve_deneyler"))
     import kalibrasyon_gercek as cli
 
     report, measured = tmp_path / "rapor.md", tmp_path / "olcum.toml"

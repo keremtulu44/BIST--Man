@@ -1,29 +1,32 @@
-# Belgeleri okuma sırası
+# BIST-Man Dokümantasyon Dizini
 
-## Güncel ürün
+Bu dizin, BIST-Man'in amacını, veri modelini ve entegrasyon sözleşmesini açıklar.
 
-| Soru | Belge |
+---
+
+## 1. Güncel Ürün ve Entegrasyon Rehberleri
+
+| Doküman | İçerik ve Amaç |
 |---|---|
-| Kullanıcının amacı ne? Haber ile grafik alarmının sorumluluğu nerede ayrılıyor? | **[Ana mantık ve sınıflandırma](ANA-MANTIK.md)** — ürün kararları ve açık kontroller için ana belge |
-| Hangi KAP kaydı, hangi alan ve hangi mali tablo kullanılabilir? | [Veri kaynakları](VERI-KAYNAKLARI.md) |
-| Ana sistem hangi fonksiyonu çağıracak, cevap ve hata nasıl okunacak? | [Alarm bağlamı](ALARM-BAGLAMI.md) |
-| Kayıtlı örneklerle bu davranışı nasıl doğrularım? | [Doğrulama adımları](DOGRULAMA-ADIMLARI.md) · [kurulum](../README.md#hızlı-başlangıç) |
+| **[ANA-MANTIK.md](ANA-MANTIK.md)** | **Temel Ürün Belgesi:** Haber toplama ile grafik alarmı arasındaki görev ayrımı; sessiz arşivleme prensipleri. |
+| **[ALARM-BAGLAMI.md](ALARM-BAGLAMI.md)** | **Ana Sistem Sözleşmesi:** `kap_baglami_ekle` çağrısı, dönüş JSON şeması, hata yönetimi ve sözlük güvenliği. |
+| **[VERI-KAYNAKLARI.md](VERI-KAYNAKLARI.md)** | **KAP ve Veri Akışı:** `/list/light` akışı, detay indirme kriterleri ve mali tablo sınırları. |
+| **[DOGRULAMA-ADIMLARI.md](DOGRULAMA-ADIMLARI.md)** | **Kalite ve Test:** Yerel fixture'lar ile doğrulama adımları ve test protokolü. |
 
-## Kararların dayandığı deneyler
+---
 
-- [Bağlam provası](BAGLAM-PROVASI.md): Hisse ve piyasa kapsamını ayıran paket deneyi. Her hazır paket hisse cevabı değildir.
-- [Gönderim akışı karşılaştırması](GONDERIM-AKISI.md): Aynı olaya kanıt paketi ile eski gönderim motoru neden farklı davranıyor?
-- [Gerçek veri raporu](GERCEK-VERI-RAPORU.md) ve [kod incelemesi](KOD-INCELEMESI.md): Mali payda, hisse atfı ve kaynak doğrulama bulgularının geçmişi.
+## 2. Deneyler ve Karar Gerekçeleri
 
-## Önceki gönderim motoru ve araştırma arşivi
+- **[BAGLAM-PROVASI.md](BAGLAM-PROVASI.md):** 5 örnek bildirim üzerinde tekil hisse ve kanıt çıkarma deneyi.
+- **[GONDERIM-AKISI.md](GONDERIM-AKISI.md):** Eski bağımsız bildirim mantığı ile yeni grafik alarmı bağlamı arasındaki mimari farklar.
+- **[GERCEK-VERI-RAPORU.md](GERCEK-VERI-RAPORU.md):** Canlı KAP akışındaki şirket unvanı, OID ve hisse kodu eşleştirme bulguları.
+- **[KOD-INCELEMESI.md](KOD-INCELEMESI.md):** Güvenlik, sertifika ve ağ dayanıklılığı notları.
 
-Bu belgelerdeki “v1”, “üretim”, “kesin karar” ve “sıradaki faz” ifadeleri **ilgili deneyin yazıldığı aşamaya** aittir. Aşağıdakiler güncel ürünün kurulumu, tetikleyicisi veya iş listesi değildir. Eski yollar, kod ve raporlardaki bölüm referansları için korunur.
+---
 
-| Kapsam | Belgeler |
-|---|---|
-| İlk planlar (Postgres kuyruğu, dispatcher, emtia, ayrı model fikirleri) | [Plan v1](PLAN-V1.md) · [Mimari v0.1](MIMARI.md) · [Tasarım kararları](TASARIM-DETAY.md) · [LLM taslağı](DURUM-VE-LLM-PLANI.md) |
-| İlk aşamalarda ne ölçülmüştü? | [Durum raporu B1–B34](DURUM-RAPORU.md) · [Haber davranışı](HABER-DAVRANISI.md) · [Önem denetimi](ONEM-DENETIMI.md) · [Metin/bilanço denetimi](METIN-BILANCO-DENETIMI.md) |
-| Gönderim motorunun ve kalibrasyon araçlarının kullanımı | [Sıralama ve digest](SIRALAMA-VE-DIGEST.md) · [12 örnek vaka](ORNEK-VAKALAR.md) · [Faz 4 kalibrasyon](FAZ4-KALIBRASYON.md) |
-| İncelenen ama alarm sorgusu için kurulmayan kaynaklar | [borsapy incelemesi](VERI-KATMANI-BORSAPY.md) · [ilk sağlayıcı karşılaştırması](arsiv/KAYNAK-ARASTIRMASI.md) |
+## 3. Tarihsel Araştırma ve Deney Arşivi
 
-**Ölçüm dosyaları** ([TTM kontrolü](dogrulama-sonuc.json), [izleyen kontrol](dogrulama-sonuc3.json), [kalibrasyon çıktısı](kalibrasyon-sonuc.md)) yazıldıkları koşuyu kaydeder. Özellikle `DRY-RUN (sentetik fiyat)` bir piyasa başarısı ölçümü değildir. Bunlar güncel ürün politikası olarak düzenlenmez.
+Geçmiş aşamalarda yapılan ilk tasarım taslakları, TTM ve finansal oran deneyleri, kalibrasyon çıktıları ve önceki modeller [gecmis_arastirma/](gecmis_arastirma/) klasöründe arşivlenmiştir:
+- `gecmis_arastirma/MIMARI.md`, `PLAN-V1.md`, `TASARIM-DETAY.md`: Eski ilk taslaklar.
+- `gecmis_arastirma/dogrulama-sonuc.json`, `kalibrasyon-sonuc.md`: Geçmiş sentetik test ölçümleri.
+- `gecmis_arastirma/kaynaklar/`: İlk aşamadaki veri sağlayıcı araştırmaları.

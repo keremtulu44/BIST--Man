@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from bistman.alarm_context import ReviewedReading, open_archive
+from bistman.context_packet import make_candidate
 from bistman.fundamentals import PublishedRow
 from bistman.parsing.dates import TRT
 from bistman.pipeline import ProcessedDisclosure
@@ -587,3 +588,84 @@ def test_minute_retract_same_time_pending_newer_pending_notice_and_maintenance(t
         assert pruned["seen"] == 1 and pruned["scans"] == 1 and pruned["versions"] >= 1
         # En son tarama damgası budamada asla silinmez.
         assert archive.last_scan(origin="kap_arsiv") == AT + HOUR
+
+def test_sirket_profili_frequency_classification(tmp_path) -> None:
+    db = tmp_path / "profil_test.sqlite"
+    now = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
+    with open_archive(db, writable=True) as arc:
+        # Boşken profil seyrek dönmeli
+        prof_empty = arc.sirket_profili("MTRKS", now)
+        assert prof_empty["aliskanlik"] == "seyrek"
+        assert prof_empty["son_30_gun_bildirim_sayisi"] == 0
+
+        # MTRKS: 1 bildirim ekle -> seyrek (<=1)
+        stub_mtrks = DisclosureStub(1001, now - timedelta(days=2), "Matriks", "ÖDA", summary="Açıklama", tickers=("MTRKS",))
+        arc.record(make_candidate(stub_mtrks, "MTRKS"), origin="kap_arsiv", known_at=stub_mtrks.published_at, topic="sirket_aciklamasi", quote="Açıklama")
+        prof_1 = arc.sirket_profili("MTRKS", now)
+        assert prof_1["aliskanlik"] == "seyrek"
+        assert prof_1["son_30_gun_bildirim_sayisi"] == 1
+
+        # THYAO: 3 bildirim ekle -> normal (2..4)
+        for i in range(3):
+            pub = now - timedelta(days=i * 2 + 1)
+            stub_thy = DisclosureStub(2001 + i, pub, "THY", "Yeni İş", summary=f"Şirketimiz 60 milyon TL bedelli satış sözleşmesi imzalamıştır.", tickers=("THYAO",))
+            arc.record(make_candidate(stub_thy, "THYAO"), origin="kap_arsiv", known_at=pub, topic="satis_sozlesmesi", quote="Şirketimiz 60 milyon TL bedelli satış sözleşmesi imzalamıştır.")
+        prof_thy = arc.sirket_profili("THYAO", now)
+        assert prof_thy["aliskanlik"] == "normal"
+        assert prof_thy["son_30_gun_bildirim_sayisi"] == 3
+
+        # THYAO: 3 bildirim daha ekle (toplam 6) -> sık (>4)
+        for i in range(3, 6):
+            pub = now - timedelta(days=i * 2 + 1)
+            stub_thy = DisclosureStub(2001 + i, pub, "THY", "Yeni İş", summary=f"Şirketimiz 60 milyon TL bedelli satış sözleşmesi imzalamıştır.", tickers=("THYAO",))
+            arc.record(make_candidate(stub_thy, "THYAO"), origin="kap_arsiv", known_at=pub, topic="satis_sozlesmesi", quote="Şirketimiz 60 milyon TL bedelli satış sözleşmesi imzalamıştır.")
+        prof_thy_sik = arc.sirket_profili("THYAO", now)
+        assert prof_thy_sik["aliskanlik"] == "sik"
+        assert prof_thy_sik["son_30_gun_bildirim_sayisi"] == 6
+
+        # alarm_baglami çağrısında sirket_profili otomatik olarak dönmeli
+        baglam_sonuc = arc.alarm_baglami("MTRKS", now)
+        assert baglam_sonuc["durum"] == "var"
+        assert "sirket_profili" in baglam_sonuc
+        assert baglam_sonuc["sirket_profili"]["aliskanlik"] == "seyrek"
+
+def test_seans_durumu_and_sessizlik_and_revizyon(tmp_path) -> None:
+    from bistman.alarm_context import seans_durumu
+    # 1. Seans zamanı sınıflandırması
+    # Cuma 14:30 TRT -> seans_ici (11:30 UTC)
+    assert seans_durumu(datetime(2026, 11, 20, 11, 30, tzinfo=timezone.utc)) == "seans_ici"
+    # Cuma 19:30 TRT -> seans_sonrasi (16:30 UTC)
+    assert seans_durumu(datetime(2026, 11, 20, 16, 30, tzinfo=timezone.utc)) == "seans_sonrasi"
+    # Pazar 15:00 TRT -> hafta_sonu (12:00 UTC)
+    assert seans_durumu(datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)) == "hafta_sonu"
+    # Pazartesi 09:30 TRT -> seans_oncesi (06:30 UTC)
+    assert seans_durumu(datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)) == "seans_oncesi"
+
+    # 2. Sessizlik süresi ve revizyon zinciri
+    db = tmp_path / "seans_rev.sqlite"
+    t_pub = datetime(2026, 11, 10, 11, 30, tzinfo=timezone.utc)
+    with open_archive(db, writable=True) as arc:
+        # 1. Bildirim (eski ihale)
+        stub1 = DisclosureStub(100, t_pub, "Test A.Ş.", "Yeni İş", summary="Şirketimiz 50 milyon TL bedelli satış sözleşmesi imzalamıştır.", tickers=("TEST",))
+        arc.record(make_candidate(stub1, "TEST"), origin="kap_arsiv", known_at=t_pub, topic="satis_sozlesmesi", quote="Şirketimiz 50 milyon TL bedelli satış sözleşmesi imzalamıştır.")
+        
+        # 10 gün sonra alarm -> güncel haber yok (max_age 7 gün), sessizlik 10 gün dönmeli
+        t_alarm_yok = t_pub + timedelta(days=10)
+        ans_yok = arc.alarm_baglami("TEST", t_alarm_yok)
+        assert ans_yok["durum"] == "yok"
+        assert "sessizlik" in ans_yok
+        assert ans_yok["sessizlik"]["sessizlik_gun"] == 10.0
+
+        # Düzeltme bildirimi ekle (replacement) - doğrulanmış gövde kanıtı ile
+        t_rev = t_pub + timedelta(days=10, hours=2)
+        stub2 = DisclosureStub(101, t_rev, "Test A.Ş.", "Yeni İş", summary="Açıklama", tickers=("TEST",))
+        body2 = "Şirketimiz 60 milyon TL bedelli satış sözleşmesi imzalamıştır."
+        detail2 = DisclosureDetail(stub2, f"<p>{body2}</p>", 0)
+        arc.record(make_candidate(stub2, "TEST"), origin="kap_arsiv", known_at=t_rev, topic="satis_sozlesmesi", quote=body2, detail=detail2, supersedes=100)
+        
+        # Düzeltme sonrası alarm -> bağlamda seans_durumu ve revizyon bilgisi dönmeli
+        ans_var = arc.alarm_baglami("TEST", t_rev + timedelta(minutes=5))
+        assert ans_var["durum"] == "var"
+        assert ans_var["baglam"]["seans_durumu"] == "seans_ici"
+        assert ans_var["baglam"]["revizyon"]["tur"] == "duzeltme"
+        assert ans_var["baglam"]["revizyon"]["duzeltilen_bildirim_id"] == 100
